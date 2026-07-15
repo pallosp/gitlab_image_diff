@@ -19,7 +19,7 @@
  * How the diff rendering works:
  *   Both images are stacked in a position:relative container.
  *   The new image sits on top with mix-blend-mode:difference, which computes
- *   |new − old| per pixel. filter:brightness(25) saturate(5) on the container
+ *   |new − old| per pixel. filter:brightness(10) saturate(4) on the container
  *   amplifies even tiny differences to be clearly visible.
  *   The filter creates an isolated compositing group so blending happens
  *   before amplification — no canvas or CORS needed.
@@ -83,37 +83,76 @@
     // Layer 2: amplified |new − old| diff, colour-dodged over layer 1.
     //   filter on diffGroup creates an isolated compositing group so that:
     //     (a) difference blend computes |new − old| per pixel inside the group,
-    //     (b) brightness(25) + saturate(5) is applied to the whole group result,
+    //     (b) brightness(10) + saturate(4) is applied to the whole group result,
     //   then mix-blend-mode:color-dodge composites it onto the grey base:
     //     diff = 0 (unchanged) → color-dodge(grey, 0) = grey shows through
     //     diff > 0 (changed)   → non-linear boost pushes grey toward bright colour
+    //
+    // The old and new images may have different dimensions. We wait for both to
+    // load, then size everything explicitly with uniform scaling so both images
+    // sit at their natural sizes, aligned at the top-left corner.
     const outerWrap = document.createElement("div");
-    outerWrap.style.cssText =
-      "position:relative;display:inline-block;line-height:0;max-width:100%;";
+    outerWrap.style.cssText = "position:relative;line-height:0;";
 
     const baseImg = new Image();
     baseImg.src = newSrc;
     baseImg.style.cssText =
-      "display:block;max-width:100%;filter:grayscale(1) contrast(0.3) brightness(1.0);";
+      "display:block;filter:grayscale(1) contrast(0.3) brightness(1.0);";
 
     const diffGroup = document.createElement("div");
     diffGroup.style.cssText =
-      "position:absolute;inset:0;" +
-      "filter:brightness(25) saturate(5);" +
+      "position:absolute;top:0;left:0;" +
+      "filter:brightness(10) saturate(4);" +
       "mix-blend-mode:color-dodge;";
 
     const img1 = new Image();
     img1.src = oldSrc;
-    img1.style.cssText = "display:block;width:100%;height:100%;";
+    img1.style.cssText = "display:block;";
 
     const img2 = new Image();
     img2.src = newSrc;
     img2.style.cssText =
-      "position:absolute;inset:0;width:100%;height:100%;mix-blend-mode:difference;";
+      "position:absolute;top:0;left:0;mix-blend-mode:difference;";
 
     diffGroup.append(img1, img2);
     outerWrap.append(baseImg, diffGroup);
     panel.append(label, outerWrap);
     viewer.appendChild(panel);
+
+    // Set explicit pixel dimensions after both images have loaded.
+    // img.decode() is race-free (unlike the onload pattern) and resolves after decode.
+    Promise.all([
+      img1.decode().catch(() => {}),
+      img2.decode().catch(() => {}),
+    ]).then(() => {
+      const oldW = img1.naturalWidth,
+        oldH = img1.naturalHeight;
+      const newW = img2.naturalWidth,
+        newH = img2.naturalHeight;
+      if (!oldW || !newW) return;
+      const maxW = Math.max(oldW, newW);
+      const maxH = Math.max(oldH, newH);
+
+      // Scale both images by the same factor to fit the panel's content width.
+      const style = getComputedStyle(panel);
+      const availW =
+        panel.clientWidth -
+        parseFloat(style.paddingLeft) -
+        parseFloat(style.paddingRight);
+      if (availW <= 0) return;
+      const scale = maxW > availW ? availW / maxW : 1;
+
+      outerWrap.style.width = maxW * scale + "px";
+      outerWrap.style.height = maxH * scale + "px";
+
+      // diffGroup fills outerWrap via percentage — no need to repeat the pixel values.
+      diffGroup.style.width = "100%";
+      diffGroup.style.height = "100%";
+
+      // Keep cssText consistent across all three images; carry the filter for baseImg.
+      baseImg.style.cssText = `display:block;width:${newW * scale}px;height:${newH * scale}px;filter:grayscale(1) contrast(0.3) brightness(1.0);`;
+      img1.style.cssText = `display:block;width:${oldW * scale}px;height:${oldH * scale}px;`;
+      img2.style.cssText = `position:absolute;top:0;left:0;width:${newW * scale}px;height:${newH * scale}px;mix-blend-mode:difference;`;
+    });
   }
 })();
